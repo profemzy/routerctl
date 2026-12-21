@@ -154,177 +154,178 @@ func (KidControlAnalyzer) Analyze(snap *snapshot.Snapshot, doc *intent.Intent) p
 		})
 	}
 
-	// 2. Build desired kid devices (single MAC -> <name>, multi-MAC -> <name>-1, <name>-2 in intent order).
-	desiredKidMACs := make(map[string]string)
-	var desiredMACOrder []string
-	for _, dev := range kc.Devices {
-		for i, rawMAC := range dev.MACs {
-			mac, err := normalize.MAC(rawMAC)
-			if err != nil {
+	// 2-3. Reconcile static /ip/kid-control/device entries only when devices key is explicitly provided (nil skips pruning).
+	if kc.Devices != nil {
+		desiredKidMACs := make(map[string]string)
+		var desiredMACOrder []string
+		for _, dev := range kc.Devices {
+			for i, rawMAC := range dev.MACs {
+				mac, err := normalize.MAC(rawMAC)
+				if err != nil {
+					continue
+				}
+				entryName := dev.Name
+				if len(dev.MACs) > 1 {
+					entryName = fmt.Sprintf("%s-%d", dev.Name, i+1)
+				}
+				desiredKidMACs[mac] = entryName
+				desiredMACOrder = append(desiredMACOrder, mac)
+			}
+		}
+		slices.Sort(desiredMACOrder)
+
+		ownedByMAC := make(map[string][]snapshot.KidControlDevice)
+		otherProfileByMAC := make(map[string][]snapshot.KidControlDevice)
+		staticMACsByName := make(map[string]map[string]bool)
+
+		for _, dev := range snap.KidControlDevices {
+			if dev.Dynamic {
+				res.Inventory.Dynamic++
 				continue
 			}
-			entryName := dev.Name
-			if len(dev.MACs) > 1 {
-				entryName = fmt.Sprintf("%s-%d", dev.Name, i+1)
+			mac, err := normalize.MAC(dev.MACAddress)
+			if err != nil {
+				mac = strings.ToLower(strings.TrimSpace(dev.MACAddress))
 			}
-			desiredKidMACs[mac] = entryName
-			desiredMACOrder = append(desiredMACOrder, mac)
-		}
-	}
-	slices.Sort(desiredMACOrder)
+			user := strings.TrimSpace(dev.User)
+			name := strings.TrimSpace(dev.Name)
 
-	// 3. Discover static /ip/kid-control/device records.
-	ownedByMAC := make(map[string][]snapshot.KidControlDevice)
-	otherProfileByMAC := make(map[string][]snapshot.KidControlDevice)
-	staticMACsByName := make(map[string]map[string]bool)
-
-	for _, dev := range snap.KidControlDevices {
-		if dev.Dynamic {
-			res.Inventory.Dynamic++
-			continue
-		}
-		mac, err := normalize.MAC(dev.MACAddress)
-		if err != nil {
-			mac = strings.ToLower(strings.TrimSpace(dev.MACAddress))
-		}
-		user := strings.TrimSpace(dev.User)
-		name := strings.TrimSpace(dev.Name)
-
-		if name != "" {
-			if staticMACsByName[name] == nil {
-				staticMACsByName[name] = make(map[string]bool)
+			if name != "" {
+				if staticMACsByName[name] == nil {
+					staticMACsByName[name] = make(map[string]bool)
+				}
+				staticMACsByName[name][mac] = true
 			}
-			staticMACsByName[name][mac] = true
+
+			if user == kidName {
+				res.Inventory.Owned++
+				ownedByMAC[mac] = append(ownedByMAC[mac], dev)
+				canon.Devices = append(canon.Devices, canonicalKidDevice{
+					User:     user,
+					MAC:      mac,
+					Name:     name,
+					Disabled: dev.Disabled,
+				})
+			} else {
+				res.Inventory.Unmanaged++
+				otherProfileByMAC[mac] = append(otherProfileByMAC[mac], dev)
+			}
 		}
 
-		if user == kidName {
-			res.Inventory.Owned++
-			ownedByMAC[mac] = append(ownedByMAC[mac], dev)
-			canon.Devices = append(canon.Devices, canonicalKidDevice{
-				User:     user,
-				MAC:      mac,
-				Name:     name,
-				Disabled: dev.Disabled,
-			})
-		} else {
-			res.Inventory.Unmanaged++
-			otherProfileByMAC[mac] = append(otherProfileByMAC[mac], dev)
-		}
-	}
+		slices.SortFunc(canon.Devices, func(a, b canonicalKidDevice) int {
+			if a.User != b.User {
+				return strings.Compare(a.User, b.User)
+			}
+			if a.MAC != b.MAC {
+				return strings.Compare(a.MAC, b.MAC)
+			}
+			return strings.Compare(a.Name, b.Name)
+		})
 
-	slices.SortFunc(canon.Devices, func(a, b canonicalKidDevice) int {
-		if a.User != b.User {
-			return strings.Compare(a.User, b.User)
+		var ownedMACs []string
+		for mac := range ownedByMAC {
+			ownedMACs = append(ownedMACs, mac)
 		}
-		if a.MAC != b.MAC {
-			return strings.Compare(a.MAC, b.MAC)
-		}
-		return strings.Compare(a.Name, b.Name)
-	})
+		slices.Sort(ownedMACs)
 
-	var ownedMACs []string
-	for mac := range ownedByMAC {
-		ownedMACs = append(ownedMACs, mac)
-	}
-	slices.Sort(ownedMACs)
+		dupMAC := make(map[string]bool)
+		for _, mac := range ownedMACs {
+			if len(ownedByMAC[mac]) > 1 {
+				dupMAC[mac] = true
+				res.AuditErrors = append(res.AuditErrors, plan.AuditError{
+					Slice:  "kid-control",
+					Code:   "duplicate_kid_device_mac",
+					Key:    mac,
+					Detail: fmt.Sprintf("found %d static Kid Control devices for MAC %s under user %q", len(ownedByMAC[mac]), mac, kidName),
+				})
+			}
+		}
 
-	dupMAC := make(map[string]bool)
-	for _, mac := range ownedMACs {
-		if len(ownedByMAC[mac]) > 1 {
-			dupMAC[mac] = true
-			res.AuditErrors = append(res.AuditErrors, plan.AuditError{
-				Slice:  "kid-control",
-				Code:   "duplicate_kid_device_mac",
-				Key:    mac,
-				Detail: fmt.Sprintf("found %d static Kid Control devices for MAC %s under user %q", len(ownedByMAC[mac]), mac, kidName),
-			})
+		var seenNames []string
+		for name := range staticMACsByName {
+			seenNames = append(seenNames, name)
 		}
-	}
+		slices.Sort(seenNames)
+		for _, name := range seenNames {
+			if len(staticMACsByName[name]) > 1 {
+				res.AuditErrors = append(res.AuditErrors, plan.AuditError{
+					Slice:  "kid-control",
+					Code:   "duplicate_kid_device_name",
+					Key:    name,
+					Detail: fmt.Sprintf("static Kid Control device name %q is assigned to %d distinct MAC addresses", name, len(staticMACsByName[name])),
+				})
+			}
+		}
 
-	var seenNames []string
-	for name := range staticMACsByName {
-		seenNames = append(seenNames, name)
-	}
-	slices.Sort(seenNames)
-	for _, name := range seenNames {
-		if len(staticMACsByName[name]) > 1 {
-			res.AuditErrors = append(res.AuditErrors, plan.AuditError{
-				Slice:  "kid-control",
-				Code:   "duplicate_kid_device_name",
-				Key:    name,
-				Detail: fmt.Sprintf("static Kid Control device name %q is assigned to %d distinct MAC addresses", name, len(staticMACsByName[name])),
-			})
+		for _, mac := range desiredMACOrder {
+			wantName := desiredKidMACs[mac]
+			if other := otherProfileByMAC[mac]; len(other) > 0 {
+				res.AuditErrors = append(res.AuditErrors, plan.AuditError{
+					Slice:  "kid-control",
+					Code:   "kid_device_other_profile_collision",
+					Key:    mac,
+					Detail: fmt.Sprintf("desired kid MAC %s (%s) is assigned to static Kid Control user %q instead of %q", mac, wantName, other[0].User, kidName),
+				})
+				continue
+			}
+			if dupMAC[mac] {
+				continue
+			}
+			liveRecs := ownedByMAC[mac]
+			if len(liveRecs) == 0 {
+				res.Actions = append(res.Actions, plan.Action{
+					Slice:   "kid-control",
+					Menu:    string(sshros.MenuKidControlDevice),
+					Kind:    plan.ActionCreate,
+					Key:     mac,
+					Summary: fmt.Sprintf("create Kid Control device %s (%s -> user=%s)", wantName, mac, kidName),
+					Changes: []plan.FieldDiff{
+						{Field: "name", After: wantName},
+						{Field: "mac-address", After: mac},
+						{Field: "user", After: kidName},
+						{Field: "disabled", After: "false"},
+					},
+				})
+				continue
+			}
+			live := liveRecs[0]
+			var diffs []plan.FieldDiff
+			if strings.TrimSpace(live.Name) != wantName {
+				diffs = append(diffs, plan.FieldDiff{Field: "name", Before: live.Name, After: wantName})
+			}
+			if live.Disabled {
+				diffs = append(diffs, plan.FieldDiff{Field: "disabled", Before: strconv.FormatBool(live.Disabled), After: "false"})
+			}
+			if len(diffs) > 0 {
+				res.Actions = append(res.Actions, plan.Action{
+					Slice:   "kid-control",
+					Menu:    string(sshros.MenuKidControlDevice),
+					Kind:    plan.ActionUpdate,
+					Key:     mac,
+					LiveID:  live.ID,
+					Summary: fmt.Sprintf("update Kid Control device %s (%s)", wantName, mac),
+					Changes: diffs,
+				})
+			}
 		}
-	}
 
-	for _, mac := range desiredMACOrder {
-		wantName := desiredKidMACs[mac]
-		if other := otherProfileByMAC[mac]; len(other) > 0 {
-			res.AuditErrors = append(res.AuditErrors, plan.AuditError{
-				Slice:  "kid-control",
-				Code:   "kid_device_other_profile_collision",
-				Key:    mac,
-				Detail: fmt.Sprintf("desired kid MAC %s (%s) is assigned to static Kid Control user %q instead of %q", mac, wantName, other[0].User, kidName),
-			})
-			continue
-		}
-		if dupMAC[mac] {
-			continue
-		}
-		liveRecs := ownedByMAC[mac]
-		if len(liveRecs) == 0 {
+		for _, mac := range ownedMACs {
+			if _, ok := desiredKidMACs[mac]; ok {
+				continue
+			}
+			if dupMAC[mac] {
+				continue
+			}
+			live := ownedByMAC[mac][0]
 			res.Actions = append(res.Actions, plan.Action{
 				Slice:   "kid-control",
 				Menu:    string(sshros.MenuKidControlDevice),
-				Kind:    plan.ActionCreate,
-				Key:     mac,
-				Summary: fmt.Sprintf("create Kid Control device %s (%s -> user=%s)", wantName, mac, kidName),
-				Changes: []plan.FieldDiff{
-					{Field: "name", After: wantName},
-					{Field: "mac-address", After: mac},
-					{Field: "user", After: kidName},
-					{Field: "disabled", After: "false"},
-				},
-			})
-			continue
-		}
-		live := liveRecs[0]
-		var diffs []plan.FieldDiff
-		if strings.TrimSpace(live.Name) != wantName {
-			diffs = append(diffs, plan.FieldDiff{Field: "name", Before: live.Name, After: wantName})
-		}
-		if live.Disabled {
-			diffs = append(diffs, plan.FieldDiff{Field: "disabled", Before: strconv.FormatBool(live.Disabled), After: "false"})
-		}
-		if len(diffs) > 0 {
-			res.Actions = append(res.Actions, plan.Action{
-				Slice:   "kid-control",
-				Menu:    string(sshros.MenuKidControlDevice),
-				Kind:    plan.ActionUpdate,
+				Kind:    plan.ActionDelete,
 				Key:     mac,
 				LiveID:  live.ID,
-				Summary: fmt.Sprintf("update Kid Control device %s (%s)", wantName, mac),
-				Changes: diffs,
+				Summary: fmt.Sprintf("delete static Kid Control device %s (%s) not listed in kid_control.devices", live.Name, mac),
 			})
 		}
-	}
-
-	for _, mac := range ownedMACs {
-		if _, ok := desiredKidMACs[mac]; ok {
-			continue
-		}
-		if dupMAC[mac] {
-			continue
-		}
-		live := ownedByMAC[mac][0]
-		res.Actions = append(res.Actions, plan.Action{
-			Slice:   "kid-control",
-			Menu:    string(sshros.MenuKidControlDevice),
-			Kind:    plan.ActionDelete,
-			Key:     mac,
-			LiveID:  live.ID,
-			Summary: fmt.Sprintf("delete static Kid Control device %s (%s) not listed in kid_control.devices", live.Name, mac),
-		})
 	}
 
 	// 4. Optional read-only operator_audit security check (positive allowlist).

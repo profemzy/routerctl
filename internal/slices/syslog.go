@@ -162,213 +162,215 @@ func (SyslogAnalyzer) Analyze(snap *snapshot.Snapshot, doc *intent.Intent) plan.
 		}
 	}
 
-	// 2. /system/logging rules: marker-first discovery regardless of current action.
-	type desiredRule struct {
-		comment   string
-		topics    []string
-		topicsKey string
-	}
-	desiredRules := make(map[string]desiredRule)
-	desiredByTopics := make(map[string]desiredRule)
-	dupDesiredComment := make(map[string]bool)
-	dupDesiredTopics := make(map[string]bool)
-	var desiredRuleKeys []string
+	// 2. /system/logging rules: only reconcile/prune when rules key is explicitly provided (nil skips pruning).
+	if cfg.Rules != nil {
+		type desiredRule struct {
+			comment   string
+			topics    []string
+			topicsKey string
+		}
+		desiredRules := make(map[string]desiredRule)
+		desiredByTopics := make(map[string]desiredRule)
+		dupDesiredComment := make(map[string]bool)
+		dupDesiredTopics := make(map[string]bool)
+		var desiredRuleKeys []string
 
-	for _, r := range cfg.Rules {
-		cmt := normalize.ManagedComment(r.Comment, prefix)
-		topics := normalize.Topics([]string{r.Topics})
-		tKey := strings.Join(topics, ",")
-		dr := desiredRule{comment: cmt, topics: topics, topicsKey: tKey}
+		for _, r := range cfg.Rules {
+			cmt := normalize.ManagedComment(r.Comment, prefix)
+			topics := normalize.Topics([]string{r.Topics})
+			tKey := strings.Join(topics, ",")
+			dr := desiredRule{comment: cmt, topics: topics, topicsKey: tKey}
 
-		if _, dup := desiredRules[cmt]; dup {
-			dupDesiredComment[cmt] = true
-			res.AuditErrors = append(res.AuditErrors, plan.AuditError{
-				Slice:  "syslog",
-				Code:   "duplicate_desired_syslog_rule",
-				Key:    cmt,
-				Detail: fmt.Sprintf("duplicate desired syslog.rules comment %q in intent", cmt),
-			})
-			continue
+			if _, dup := desiredRules[cmt]; dup {
+				dupDesiredComment[cmt] = true
+				res.AuditErrors = append(res.AuditErrors, plan.AuditError{
+					Slice:  "syslog",
+					Code:   "duplicate_desired_syslog_rule",
+					Key:    cmt,
+					Detail: fmt.Sprintf("duplicate desired syslog.rules comment %q in intent", cmt),
+				})
+				continue
+			}
+			if prev, dup := desiredByTopics[tKey]; dup {
+				dupDesiredTopics[tKey] = true
+				res.AuditErrors = append(res.AuditErrors, plan.AuditError{
+					Slice:  "syslog",
+					Code:   "duplicate_desired_syslog_topics",
+					Key:    tKey,
+					Detail: fmt.Sprintf("duplicate desired syslog.rules canonical topics %q on %q and %q", tKey, prev.comment, cmt),
+				})
+			} else {
+				desiredByTopics[tKey] = dr
+			}
+			desiredRules[cmt] = dr
+			desiredRuleKeys = append(desiredRuleKeys, cmt)
 		}
-		if prev, dup := desiredByTopics[tKey]; dup {
-			dupDesiredTopics[tKey] = true
-			res.AuditErrors = append(res.AuditErrors, plan.AuditError{
-				Slice:  "syslog",
-				Code:   "duplicate_desired_syslog_topics",
-				Key:    tKey,
-				Detail: fmt.Sprintf("duplicate desired syslog.rules canonical topics %q on %q and %q", tKey, prev.comment, cmt),
-			})
-		} else {
-			desiredByTopics[tKey] = dr
-		}
-		desiredRules[cmt] = dr
-		desiredRuleKeys = append(desiredRuleKeys, cmt)
-	}
-	slices.Sort(desiredRuleKeys)
+		slices.Sort(desiredRuleKeys)
 
-	type actionTopicsKey struct {
-		action string
-		topics string
-	}
-	ownedByComment := make(map[string][]snapshot.LoggingRule)
-	ownedByActionTopics := make(map[actionTopicsKey][]snapshot.LoggingRule)
-	unmanagedByActionTopics := make(map[actionTopicsKey][]snapshot.LoggingRule)
+		type actionTopicsKey struct {
+			action string
+			topics string
+		}
+		ownedByComment := make(map[string][]snapshot.LoggingRule)
+		ownedByActionTopics := make(map[actionTopicsKey][]snapshot.LoggingRule)
+		unmanagedByActionTopics := make(map[actionTopicsKey][]snapshot.LoggingRule)
 
-	for _, rule := range snap.LoggingRules {
-		cmt := strings.TrimSpace(rule.Comment)
-		topics := normalize.Topics(rule.Topics)
-		tKey := strings.Join(topics, ",")
-		act := strings.TrimSpace(rule.Action)
+		for _, rule := range snap.LoggingRules {
+			cmt := strings.TrimSpace(rule.Comment)
+			topics := normalize.Topics(rule.Topics)
+			tKey := strings.Join(topics, ",")
+			act := strings.TrimSpace(rule.Action)
 
-		if strings.HasPrefix(cmt, rulePrefix) {
-			res.Inventory.Owned++
-			canon.Rules = append(canon.Rules, canonicalSyslogRule{
-				Action:   act,
-				Topics:   topics,
-				Comment:  cmt,
-				Disabled: rule.Disabled,
-			})
-			ownedByComment[cmt] = append(ownedByComment[cmt], rule)
-			ownedByActionTopics[actionTopicsKey{action: act, topics: tKey}] = append(
-				ownedByActionTopics[actionTopicsKey{action: act, topics: tKey}], rule,
-			)
-		} else {
-			res.Inventory.Unmanaged++
-			unmanagedByActionTopics[actionTopicsKey{action: act, topics: tKey}] = append(
-				unmanagedByActionTopics[actionTopicsKey{action: act, topics: tKey}], rule,
-			)
+			if strings.HasPrefix(cmt, rulePrefix) {
+				res.Inventory.Owned++
+				canon.Rules = append(canon.Rules, canonicalSyslogRule{
+					Action:   act,
+					Topics:   topics,
+					Comment:  cmt,
+					Disabled: rule.Disabled,
+				})
+				ownedByComment[cmt] = append(ownedByComment[cmt], rule)
+				ownedByActionTopics[actionTopicsKey{action: act, topics: tKey}] = append(
+					ownedByActionTopics[actionTopicsKey{action: act, topics: tKey}], rule,
+				)
+			} else {
+				res.Inventory.Unmanaged++
+				unmanagedByActionTopics[actionTopicsKey{action: act, topics: tKey}] = append(
+					unmanagedByActionTopics[actionTopicsKey{action: act, topics: tKey}], rule,
+				)
+			}
 		}
-	}
 
-	slices.SortFunc(canon.Rules, func(a, b canonicalSyslogRule) int {
-		if a.Action != b.Action {
-			return strings.Compare(a.Action, b.Action)
-		}
-		at, bt := strings.Join(a.Topics, ","), strings.Join(b.Topics, ",")
-		if at != bt {
-			return strings.Compare(at, bt)
-		}
-		return strings.Compare(a.Comment, b.Comment)
-	})
+		slices.SortFunc(canon.Rules, func(a, b canonicalSyslogRule) int {
+			if a.Action != b.Action {
+				return strings.Compare(a.Action, b.Action)
+			}
+			at, bt := strings.Join(a.Topics, ","), strings.Join(b.Topics, ",")
+			if at != bt {
+				return strings.Compare(at, bt)
+			}
+			return strings.Compare(a.Comment, b.Comment)
+		})
 
-	var ownedComments []string
-	for k := range ownedByComment {
-		ownedComments = append(ownedComments, k)
-	}
-	slices.Sort(ownedComments)
+		var ownedComments []string
+		for k := range ownedByComment {
+			ownedComments = append(ownedComments, k)
+		}
+		slices.Sort(ownedComments)
 
-	dupComment := make(map[string]bool)
-	for _, cmt := range ownedComments {
-		if len(ownedByComment[cmt]) > 1 {
-			dupComment[cmt] = true
-			res.AuditErrors = append(res.AuditErrors, plan.AuditError{
-				Slice:  "syslog",
-				Code:   "duplicate_managed_syslog_rule",
-				Key:    cmt,
-				Detail: fmt.Sprintf("found %d managed logging rules with comment %q", len(ownedByComment[cmt]), cmt),
-			})
+		dupComment := make(map[string]bool)
+		for _, cmt := range ownedComments {
+			if len(ownedByComment[cmt]) > 1 {
+				dupComment[cmt] = true
+				res.AuditErrors = append(res.AuditErrors, plan.AuditError{
+					Slice:  "syslog",
+					Code:   "duplicate_managed_syslog_rule",
+					Key:    cmt,
+					Detail: fmt.Sprintf("found %d managed logging rules with comment %q", len(ownedByComment[cmt]), cmt),
+				})
+			}
 		}
-	}
 
-	var ownedATKeys []actionTopicsKey
-	for k := range ownedByActionTopics {
-		ownedATKeys = append(ownedATKeys, k)
-	}
-	slices.SortFunc(ownedATKeys, func(a, b actionTopicsKey) int {
-		if a.action != b.action {
-			return strings.Compare(a.action, b.action)
+		var ownedATKeys []actionTopicsKey
+		for k := range ownedByActionTopics {
+			ownedATKeys = append(ownedATKeys, k)
 		}
-		return strings.Compare(a.topics, b.topics)
-	})
-	dupTopics := make(map[actionTopicsKey]bool)
-	for _, k := range ownedATKeys {
-		if len(ownedByActionTopics[k]) > 1 {
-			dupTopics[k] = true
-			res.AuditErrors = append(res.AuditErrors, plan.AuditError{
-				Slice:  "syslog",
-				Code:   "duplicate_managed_syslog_topics",
-				Key:    fmt.Sprintf("%s/%s", k.action, k.topics),
-				Detail: fmt.Sprintf("found %d managed logging rules with action=%q topics=%q", len(ownedByActionTopics[k]), k.action, k.topics),
-			})
+		slices.SortFunc(ownedATKeys, func(a, b actionTopicsKey) int {
+			if a.action != b.action {
+				return strings.Compare(a.action, b.action)
+			}
+			return strings.Compare(a.topics, b.topics)
+		})
+		dupTopics := make(map[actionTopicsKey]bool)
+		for _, k := range ownedATKeys {
+			if len(ownedByActionTopics[k]) > 1 {
+				dupTopics[k] = true
+				res.AuditErrors = append(res.AuditErrors, plan.AuditError{
+					Slice:  "syslog",
+					Code:   "duplicate_managed_syslog_topics",
+					Key:    fmt.Sprintf("%s/%s", k.action, k.topics),
+					Detail: fmt.Sprintf("found %d managed logging rules with action=%q topics=%q", len(ownedByActionTopics[k]), k.action, k.topics),
+				})
+			}
 		}
-	}
 
-	for _, cmt := range desiredRuleKeys {
-		want := desiredRules[cmt]
-		if dupDesiredComment[cmt] || dupDesiredTopics[want.topicsKey] {
-			continue
+		for _, cmt := range desiredRuleKeys {
+			want := desiredRules[cmt]
+			if dupDesiredComment[cmt] || dupDesiredTopics[want.topicsKey] {
+				continue
+			}
+			atKey := actionTopicsKey{action: desiredActionName, topics: want.topicsKey}
+			if unm := unmanagedByActionTopics[atKey]; len(unm) > 0 {
+				res.AuditErrors = append(res.AuditErrors, plan.AuditError{
+					Slice:  "syslog",
+					Code:   "unmanaged_syslog_rule_collision",
+					Key:    cmt,
+					Detail: fmt.Sprintf("unmanaged /system/logging rule collides with %q on action=%q topics=%q", cmt, desiredActionName, want.topicsKey),
+				})
+				continue
+			}
+			if dupComment[cmt] || dupTopics[atKey] {
+				continue
+			}
+			liveRecs := ownedByComment[cmt]
+			if len(liveRecs) == 0 {
+				res.Actions = append(res.Actions, plan.Action{
+					Slice:   "syslog",
+					Menu:    string(sshros.MenuLogging),
+					Kind:    plan.ActionCreate,
+					Key:     cmt,
+					Summary: fmt.Sprintf("create logging rule %s (%s -> %s)", cmt, want.topicsKey, desiredActionName),
+					Changes: []plan.FieldDiff{
+						{Field: "comment", After: cmt},
+						{Field: "action", After: desiredActionName},
+						{Field: "topics", After: want.topicsKey},
+						{Field: "disabled", After: "false"},
+					},
+				})
+				continue
+			}
+			live := liveRecs[0]
+			liveTopics := strings.Join(normalize.Topics(live.Topics), ",")
+			var diffs []plan.FieldDiff
+			if strings.TrimSpace(live.Action) != desiredActionName {
+				diffs = append(diffs, plan.FieldDiff{Field: "action", Before: live.Action, After: desiredActionName})
+			}
+			if liveTopics != want.topicsKey {
+				diffs = append(diffs, plan.FieldDiff{Field: "topics", Before: liveTopics, After: want.topicsKey})
+			}
+			if live.Disabled {
+				diffs = append(diffs, plan.FieldDiff{Field: "disabled", Before: strconv.FormatBool(live.Disabled), After: "false"})
+			}
+			if len(diffs) > 0 {
+				res.Actions = append(res.Actions, plan.Action{
+					Slice:   "syslog",
+					Menu:    string(sshros.MenuLogging),
+					Kind:    plan.ActionUpdate,
+					Key:     cmt,
+					LiveID:  live.ID,
+					Summary: fmt.Sprintf("update logging rule %s", cmt),
+					Changes: diffs,
+				})
+			}
 		}
-		atKey := actionTopicsKey{action: desiredActionName, topics: want.topicsKey}
-		if unm := unmanagedByActionTopics[atKey]; len(unm) > 0 {
-			res.AuditErrors = append(res.AuditErrors, plan.AuditError{
-				Slice:  "syslog",
-				Code:   "unmanaged_syslog_rule_collision",
-				Key:    cmt,
-				Detail: fmt.Sprintf("unmanaged /system/logging rule collides with %q on action=%q topics=%q", cmt, desiredActionName, want.topicsKey),
-			})
-			continue
-		}
-		if dupComment[cmt] || dupTopics[atKey] {
-			continue
-		}
-		liveRecs := ownedByComment[cmt]
-		if len(liveRecs) == 0 {
+
+		for _, cmt := range ownedComments {
+			if _, ok := desiredRules[cmt]; ok {
+				continue
+			}
+			if dupComment[cmt] {
+				continue
+			}
+			live := ownedByComment[cmt][0]
 			res.Actions = append(res.Actions, plan.Action{
 				Slice:   "syslog",
 				Menu:    string(sshros.MenuLogging),
-				Kind:    plan.ActionCreate,
-				Key:     cmt,
-				Summary: fmt.Sprintf("create logging rule %s (%s -> %s)", cmt, want.topicsKey, desiredActionName),
-				Changes: []plan.FieldDiff{
-					{Field: "comment", After: cmt},
-					{Field: "action", After: desiredActionName},
-					{Field: "topics", After: want.topicsKey},
-					{Field: "disabled", After: "false"},
-				},
-			})
-			continue
-		}
-		live := liveRecs[0]
-		liveTopics := strings.Join(normalize.Topics(live.Topics), ",")
-		var diffs []plan.FieldDiff
-		if strings.TrimSpace(live.Action) != desiredActionName {
-			diffs = append(diffs, plan.FieldDiff{Field: "action", Before: live.Action, After: desiredActionName})
-		}
-		if liveTopics != want.topicsKey {
-			diffs = append(diffs, plan.FieldDiff{Field: "topics", Before: liveTopics, After: want.topicsKey})
-		}
-		if live.Disabled {
-			diffs = append(diffs, plan.FieldDiff{Field: "disabled", Before: strconv.FormatBool(live.Disabled), After: "false"})
-		}
-		if len(diffs) > 0 {
-			res.Actions = append(res.Actions, plan.Action{
-				Slice:   "syslog",
-				Menu:    string(sshros.MenuLogging),
-				Kind:    plan.ActionUpdate,
+				Kind:    plan.ActionDelete,
 				Key:     cmt,
 				LiveID:  live.ID,
-				Summary: fmt.Sprintf("update logging rule %s", cmt),
-				Changes: diffs,
+				Summary: fmt.Sprintf("delete stale managed logging rule %s (action=%s)", cmt, live.Action),
 			})
 		}
-	}
-
-	for _, cmt := range ownedComments {
-		if _, ok := desiredRules[cmt]; ok {
-			continue
-		}
-		if dupComment[cmt] {
-			continue
-		}
-		live := ownedByComment[cmt][0]
-		res.Actions = append(res.Actions, plan.Action{
-			Slice:   "syslog",
-			Menu:    string(sshros.MenuLogging),
-			Kind:    plan.ActionDelete,
-			Key:     cmt,
-			LiveID:  live.ID,
-			Summary: fmt.Sprintf("delete stale managed logging rule %s (action=%s)", cmt, live.Action),
-		})
 	}
 
 	// 3. Optional /system/scheduler heartbeat

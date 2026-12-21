@@ -166,6 +166,8 @@ func (DHCPAnalyzer) Analyze(snap *snapshot.Snapshot, doc *intent.Intent) plan.Sl
 	}
 
 	// 3. Build desired lease maps scoped per (server, mac) and per (server, ip).
+	// Segments with nil Reservations omit reservation reconciliation/pruning for that server.
+	reconciledServers := make(map[string]bool)
 	desiredByMAC := make(map[serverKey]desiredLease)
 	desiredByIP := make(map[serverKey]desiredLease)
 	desiredAnyMAC := make(map[string]desiredLease)
@@ -177,6 +179,10 @@ func (DHCPAnalyzer) Analyze(snap *snapshot.Snapshot, doc *intent.Intent) plan.Sl
 		if !ok {
 			continue
 		}
+		if seg.Reservations == nil {
+			continue // omitted reservations key: do not prune live managed leases on this server
+		}
+		reconciledServers[m.Server] = true
 		for _, r := range seg.Reservations {
 			mac, err := normalize.MAC(r.MAC)
 			if err != nil {
@@ -205,6 +211,14 @@ func (DHCPAnalyzer) Analyze(snap *snapshot.Snapshot, doc *intent.Intent) plan.Sl
 		}
 		return strings.Compare(a.val, b.val)
 	})
+
+	if len(reconciledServers) == 0 {
+		res.CanonicalState = canonicalDHCP{
+			Configured:     true,
+			ServerMappings: mappings,
+		}
+		return res
+	}
 
 	// 4. Marker-first discovery across static /ip/dhcp-server/lease entries.
 	ownedByMAC := make(map[serverKey][]snapshot.DHCPLease)
@@ -457,8 +471,11 @@ func (DHCPAnalyzer) Analyze(snap *snapshot.Snapshot, doc *intent.Intent) plan.Sl
 		}
 	}
 
-	// 8. Prune stale managed static leases not in intent.
+	// 8. Prune stale managed static leases not in intent (only on servers with explicit reservations).
 	for _, k := range ownedMACKeys {
+		if !reconciledServers[k.server] {
+			continue
+		}
 		if _, ok := desiredByMAC[k]; ok {
 			continue
 		}

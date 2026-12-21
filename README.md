@@ -23,11 +23,12 @@ It is built for operators who keep RouterOS API (`8728`/`8729`) and HTTPS REST (
 ### From a GitHub Release
 
 Download the archive for your OS/architecture from the [Releases](https://github.com/profemzy/routerctl/releases) page and verify its SHA-256 checksum against `SHA256SUMS`.
+`SHA256SUMS` verifies the integrity of the published GitHub Release artifact rather than guaranteeing a bit-identical local rebuild across different toolchains.
 
 ### Via `go install`
 
 ```bash
-go install github.com/profemzy/routerctl/cmd/routerctl@v0.1.0
+go install github.com/profemzy/routerctl/cmd/routerctl@v0.1.1
 ```
 
 ### From Source
@@ -112,7 +113,8 @@ Note: `--only` and `--exclude` on `drift` and `plan` always retain global `cover
 ## Supported Slices (v0.1)
 
 Every slice section in the intent file is optional.
-Omitting a section skips reconciling that concern and never proposes deleting live router records.
+Omitting a top-level section or an optional nested list (such as `dns.static_records`, `dhcp.segments[].reservations`, `address_lists[].entries`, `syslog.rules`, `firewall_log_rules.rules`, or `kid_control.devices`) skips reconciling that list and never proposes deleting live router records.
+Pass an explicit empty list (`[]`) only when you intend to clear all managed records in that scope.
 
 | Slice | RouterOS Menus Read | Notes |
 | --- | --- | --- |

@@ -51,12 +51,17 @@ func (AddressListsAnalyzer) Analyze(snap *snapshot.Snapshot, doc *intent.Intent)
 
 	prefix := doc.CommentPrefix()
 	declaredLists := make(map[string]bool, len(doc.AddressLists))
+	reconciledLists := make(map[string]bool, len(doc.AddressLists))
 	desired := make(map[listAddrKey]string) // (list, canonical CIDR) -> managed comment
 	var desiredKeys []listAddrKey
 
 	for _, al := range doc.AddressLists {
 		listName := strings.TrimSpace(al.List)
 		declaredLists[listName] = true
+		if al.Entries == nil {
+			continue // omitted entries key: never prune live managed entries in this list
+		}
+		reconciledLists[listName] = true
 		for _, item := range al.Entries {
 			p, err := normalize.Prefix(item.Address)
 			if err != nil {
@@ -251,6 +256,9 @@ func (AddressListsAnalyzer) Analyze(snap *snapshot.Snapshot, doc *intent.Intent)
 	}
 
 	for _, k := range ownedKeys {
+		if !reconciledLists[k.list] {
+			continue // entries key omitted for this list; do not prune
+		}
 		if _, ok := desired[k]; ok {
 			continue
 		}

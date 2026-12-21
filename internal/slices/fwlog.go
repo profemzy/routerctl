@@ -41,7 +41,7 @@ func (FirewallLogAnalyzer) Analyze(snap *snapshot.Snapshot, doc *intent.Intent) 
 	res := plan.SliceResult{
 		Slice: "fw-log",
 	}
-	if doc.FirewallLogRules == nil {
+	if doc.FirewallLogRules == nil || doc.FirewallLogRules.Rules == nil {
 		res.Inventory.Details = map[string]any{"configured": false}
 		res.CanonicalState = canonicalFWLog{Configured: false}
 		return res

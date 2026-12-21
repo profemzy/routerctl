@@ -12,8 +12,8 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
           cache: true
@@ -27,6 +27,7 @@ jobs:
           /tmp/routerctl version
           /tmp/routerctl validate -f examples/minimal.yaml
           /tmp/routerctl validate -f examples/homelab-full.yaml
+          /tmp/routerctl validate -f internal/testdata/sanitized/intent.yaml
       - name: Cross-compile check
         run: |
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build ./cmd/routerctl

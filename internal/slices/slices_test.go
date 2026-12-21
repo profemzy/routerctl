@@ -121,6 +121,215 @@ func TestOmittedOptionalSlicesNeverPruneLiveRecords(t *testing.T) {
 	}
 }
 
+func TestOmittedNestedListsNeverPruneVsExplicitEmptyListsClear(t *testing.T) {
+	snap, _ := loadSanitizedFixture(t)
+
+	// 1. Omitted nested lists in BOTH YAML and JSON must decode to nil and emit 0 actions (never prune!).
+	omittedYAML := `
+schema_version: 1
+dns:
+  servers: ["1.1.1.1", "9.9.9.9"]
+dhcp:
+  segments:
+    - name: "SERVERS"
+      interface: "ether2"
+address_lists:
+  - list: "mgmt-admins"
+syslog:
+  action:
+    name: "labsyslog"
+    remote: "192.0.2.10"
+    remote_port: 5514
+    protocol: "udp"
+    source_address: "192.0.2.1"
+    log_format: "syslog"
+    facility: "local0"
+    add_topics_string: true
+firewall_log_rules:
+  comment_prefix: "fw-log-"
+kid_control:
+  profile: "kids"
+  allowed_hours:
+    mon: "7h-20h"
+    tue: "7h-20h"
+    wed: "7h-20h"
+    thu: "7h-20h"
+    fri: "7h-22h"
+    sat: "8h-22h"
+    sun: "8h-20h"
+`
+	omittedJSON := `{
+  "schema_version": 1,
+  "dns": {"servers": ["1.1.1.1", "9.9.9.9"]},
+  "dhcp": {"segments": [{"name": "SERVERS", "interface": "ether2"}]},
+  "address_lists": [{"list": "mgmt-admins"}],
+  "syslog": {
+    "action": {
+      "name": "labsyslog",
+      "remote": "192.0.2.10",
+      "remote_port": 5514,
+      "protocol": "udp",
+      "source_address": "192.0.2.1",
+      "log_format": "syslog",
+      "facility": "local0",
+      "add_topics_string": true
+    }
+  },
+  "firewall_log_rules": {"comment_prefix": "fw-log-"},
+  "kid_control": {
+    "profile": "kids",
+    "allowed_hours": {
+      "mon": "7h-20h", "tue": "7h-20h", "wed": "7h-20h",
+      "thu": "7h-20h", "fri": "7h-22h", "sat": "8h-22h", "sun": "8h-20h"
+    }
+  }
+}`
+
+	for _, tc := range []struct {
+		name  string
+		parse func() (*intent.Intent, error)
+	}{
+		{"YAML omitted nested lists", func() (*intent.Intent, error) { return intent.ParseYAML([]byte(omittedYAML)) }},
+		{"JSON omitted nested lists", func() (*intent.Intent, error) { return intent.ParseJSON([]byte(omittedJSON)) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc, err := tc.parse()
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			if probs := doc.Validate(); len(probs) > 0 {
+				t.Fatalf("validate failed: %v", probs)
+			}
+			rep := runAll(t, snap, doc)
+			if len(rep.Actions) != 0 {
+				t.Fatalf("omitted nested lists must NEVER emit actions/deletes, got %+v", rep.Actions)
+			}
+			if len(rep.AuditErrors) != 0 {
+				t.Fatalf("omitted nested lists emitted unexpected audit errors: %+v", rep.AuditErrors)
+			}
+		})
+	}
+
+	// 2. Explicit empty nested lists ([]) in BOTH YAML and JSON deliberately clear owned entries.
+	explicitYAML := `
+schema_version: 1
+dns:
+  servers: ["1.1.1.1", "9.9.9.9"]
+  static_records: []
+dhcp:
+  segments:
+    - name: "SERVERS"
+      interface: "ether2"
+      reservations: []
+    - name: "CLIENTS"
+      interface: "ether3"
+    - name: "HOTSPOT"
+      interface: "ether4"
+address_lists:
+  - list: "mgmt-admins"
+    entries: []
+syslog:
+  action:
+    name: "labsyslog"
+    remote: "192.0.2.10"
+    remote_port: 5514
+    protocol: "udp"
+    source_address: "192.0.2.1"
+    log_format: "syslog"
+    facility: "local0"
+    add_topics_string: true
+  rules: []
+firewall_log_rules:
+  comment_prefix: "fw-log-"
+  rules: []
+kid_control:
+  profile: "kids"
+  allowed_hours:
+    mon: "7h-20h"
+    tue: "7h-20h"
+    wed: "7h-20h"
+    thu: "7h-20h"
+    fri: "7h-22h"
+    sat: "8h-22h"
+    sun: "8h-20h"
+  devices: []
+`
+	explicitJSON := `{
+  "schema_version": 1,
+  "dns": {"servers": ["1.1.1.1", "9.9.9.9"], "static_records": []},
+  "dhcp": {
+    "segments": [
+      {"name": "SERVERS", "interface": "ether2", "reservations": []},
+      {"name": "CLIENTS", "interface": "ether3"},
+      {"name": "HOTSPOT", "interface": "ether4"}
+    ]
+  },
+  "address_lists": [{"list": "mgmt-admins", "entries": []}],
+  "syslog": {
+    "action": {
+      "name": "labsyslog",
+      "remote": "192.0.2.10",
+      "remote_port": 5514,
+      "protocol": "udp",
+      "source_address": "192.0.2.1",
+      "log_format": "syslog",
+      "facility": "local0",
+      "add_topics_string": true
+    },
+    "rules": []
+  },
+  "firewall_log_rules": {"comment_prefix": "fw-log-", "rules": []},
+  "kid_control": {
+    "profile": "kids",
+    "allowed_hours": {
+      "mon": "7h-20h", "tue": "7h-20h", "wed": "7h-20h",
+      "thu": "7h-20h", "fri": "7h-22h", "sat": "8h-22h", "sun": "8h-20h"
+    },
+    "devices": []
+  }
+}`
+
+	wantDeletesBySlice := map[string]int{
+		"dns":           2, // 2 managed static DNS records
+		"dhcp":          4, // ONLY 4 leases on SERVERS (CLIENTS & HOTSPOT omitted reservations -> NOT pruned!)
+		"address-lists": 3, // 3 mgmt-admins entries
+		"syslog":        2, // 2 managed syslog rules
+		"fw-log":        2, // 2 managed fw-log rules
+		"kid-control":   3, // 3 static user=kids devices
+	}
+
+	for _, tc := range []struct {
+		name  string
+		parse func() (*intent.Intent, error)
+	}{
+		{"YAML explicit empty lists", func() (*intent.Intent, error) { return intent.ParseYAML([]byte(explicitYAML)) }},
+		{"JSON explicit empty lists", func() (*intent.Intent, error) { return intent.ParseJSON([]byte(explicitJSON)) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc, err := tc.parse()
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			rep := runAll(t, snap, doc)
+			if len(rep.AuditErrors) != 0 {
+				t.Fatalf("unexpected audit errors: %+v", rep.AuditErrors)
+			}
+			gotDeletes := map[string]int{}
+			for _, a := range rep.Actions {
+				if a.Kind != plan.ActionDelete {
+					t.Fatalf("expected only Delete actions, got %+v", a)
+				}
+				gotDeletes[a.Slice]++
+			}
+			for sliceName, wantCount := range wantDeletesBySlice {
+				if gotDeletes[sliceName] != wantCount {
+					t.Fatalf("slice %s delete count = %d, want %d (all=%v)", sliceName, gotDeletes[sliceName], wantCount, gotDeletes)
+				}
+			}
+		})
+	}
+}
+
 func TestCustomOwnershipPrefixAndMultipleAddressLists(t *testing.T) {
 	snap, _ := loadSanitizedFixture(t)
 	snap.AddressLists = []snapshot.AddressListEntry{
