@@ -1,0 +1,10 @@
+{
+  "host": "192.0.2.1",
+  "port": 22,
+  "user": "admin",
+  "key_file": "~/.ssh/id_ed25519",
+  "known_hosts": "~/.ssh/known_hosts",
+  "intent": "./homelab-full.yaml",
+  "dial_timeout": "10s",
+  "command_timeout": "15s"
+}

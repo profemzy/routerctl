@@ -1,0 +1,122 @@
+schema_version: 1
+name: homelab-example
+ownership:
+  comment_prefix: "managed:"
+
+clock:
+  timezone: "Etc/UTC"
+  autodetect: false
+
+dns:
+  servers:
+    - "1.1.1.1"
+    - "9.9.9.9"
+  static_records:
+    - name: "nas.example.test"
+      address: "192.0.2.10"
+      comment: "nas web UI name"
+    - name: "portal.example.test"
+      address: "203.0.113.1"
+      comment: "hotspot portal name"
+
+dhcp:
+  segments:
+    - name: "servers"
+      interface: "ether2"
+      subnet: "192.0.2.0/24"
+      reservations:
+        - name: "srv-alpha"
+          ip: "192.0.2.10"
+          mac: "02:00:00:00:00:10"
+        - name: "roaming-laptop-servers"
+          ip: "192.0.2.118"
+          mac: "02:00:00:00:00:01"
+    - name: "clients"
+      interface: "ether3"
+      subnet: "198.51.100.0/24"
+      reservations:
+        - name: "roaming-laptop-clients"
+          ip: "198.51.100.118"
+          mac: "02:00:00:00:00:01"
+        - name: "kid-desktop"
+          ip: "198.51.100.155"
+          mac: "02:00:00:00:01:55"
+
+address_lists:
+  - list: "mgmt-admins"
+    entries:
+      - address: "192.0.2.10/32"
+        comment: "srv-alpha"
+      - address: "192.0.2.118/32"
+        comment: "roaming-laptop-servers"
+
+syslog:
+  action:
+    name: "labsyslog"
+    remote: "192.0.2.10"
+    remote_port: 5514
+    protocol: "udp"
+    source_address: "192.0.2.1"
+    log_format: "syslog"
+    facility: "local0"
+    add_topics_string: true
+  rule_comment_prefix: "syslog-"
+  rules:
+    - comment: "syslog-account"
+      topics: "account,!debug"
+    - comment: "syslog-firewall"
+      topics: "firewall"
+  heartbeat:
+    scheduler: "syslog-heartbeat"
+    comment: "syslog-heartbeat"
+    interval: "15m"
+    message: "syslog heartbeat"
+
+firewall_log_rules:
+  comment_prefix: "fw-log-"
+  rules:
+    - comment: "managed: fw-log-fwd"
+      prefix: "fw-drop-fwd"
+      chain: "forward"
+      in_interface_list: "LAN"
+      out_interface_list: "LAN"
+      limit: "10,20:packet"
+      before_comment: "drop all else"
+      description: "Cross-zone drop logging"
+    - comment: "managed: fw-log-mgmt"
+      prefix: "fw-drop-mgmt"
+      chain: "input"
+      protocol: "tcp"
+      in_interface_list: "LAN"
+      dst_port: "22,80,8291"
+      limit: "10,20:packet"
+      before_comment: "managed: mgmt-drop"
+      description: "Management drop logging"
+
+kid_control:
+  profile: "kids"
+  allowed_hours:
+    mon: "7h-20h"
+    tue: "7h-20h"
+    wed: "7h-20h"
+    thu: "7h-20h"
+    fri: "7h-22h"
+    sat: "8h-22h"
+    sun: "8h-20h"
+  devices:
+    - name: "kid-desktop"
+      macs:
+        - "02:00:00:00:01:55"
+    - name: "kid-phone"
+      macs:
+        - "02:00:00:00:02:01"
+        - "02:00:00:00:02:02"
+  operator_audit:
+    user: "break-op"
+    group: "kid-control"
+    allowed_addresses:
+      - "192.0.2.48/32"
+    allowed_policies:
+      - "read"
+      - "ssh"
+      - "test"

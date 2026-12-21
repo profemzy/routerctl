@@ -1,0 +1,21 @@
+schema_version: 1
+name: minimal-office
+
+clock:
+  timezone: "Etc/UTC"
+  autodetect: false
+
+dns:
+  servers:
+    - "1.1.1.1"
+    - "9.9.9.9"
+  static_records:
+    - name: "files.example.test"
+      address: "192.0.2.10"
+      comment: "file server"
+
+address_lists:
+  - list: "mgmt-admins"
+    entries:
+      - address: "192.0.2.20/32"
+        comment: "admin-workstation"

@@ -1,0 +1,416 @@
+{
+  "/system/identity": {
+    "name": "sanitized-router"
+  },
+  "/system/resource": {
+    "version": "7.25.3 (stable)",
+    "board-name": "CHR",
+    "architecture-name": "x86_64",
+    "platform": "MikroTik",
+    "uptime": "1d02:03:04"
+  },
+  "/system/clock": {
+    "date": "2026-12-21",
+    "time": "12:00:00",
+    "time-zone-name": "Etc/UTC",
+    "time-zone-autodetect": false,
+    "dst-active": false
+  },
+  "/ip/dns": {
+    "servers": ["1.1.1.1", "9.9.9.9"],
+    "allow-remote-requests": true
+  },
+  "/ip/dns/static": [
+    {
+      ".id": "*1",
+      "name": "nas.example.test",
+      "address": "192.0.2.10",
+      "type": "A",
+      "comment": "managed: nas web UI name",
+      "disabled": false,
+      "dynamic": false,
+      "ttl": "1d"
+    },
+    {
+      ".id": "*2",
+      "name": "portal.example.test",
+      "address": "203.0.113.1",
+      "comment": "managed: hotspot portal name",
+      "disabled": false,
+      "dynamic": false,
+      "ttl": "1d"
+    }
+  ],
+  "/ip/dhcp-server": [
+    {
+      ".id": "*1",
+      "name": "dhcp-servers",
+      "interface": "ether2",
+      "address-pool": "pool-servers",
+      "disabled": false,
+      "dynamic": false,
+      "invalid": false
+    },
+    {
+      ".id": "*2",
+      "name": "dhcp-clients",
+      "interface": "ether3",
+      "address-pool": "pool-clients",
+      "disabled": false,
+      "dynamic": false,
+      "invalid": false
+    },
+    {
+      ".id": "*3",
+      "name": "dhcp-hotspot",
+      "interface": "ether4",
+      "address-pool": "pool-hotspot",
+      "disabled": false,
+      "dynamic": false,
+      "invalid": true
+    }
+  ],
+  "/ip/pool": [
+    {
+      ".id": "*1",
+      "name": "pool-servers",
+      "ranges": ["192.0.2.200-192.0.2.254"]
+    },
+    {
+      ".id": "*2",
+      "name": "pool-clients",
+      "ranges": ["198.51.100.200-198.51.100.210", "198.51.100.212", "198.51.100.218/31"]
+    },
+    {
+      ".id": "*3",
+      "name": "pool-hotspot",
+      "ranges": ["203.0.113.200-203.0.113.254"]
+    }
+  ],
+  "/ip/dhcp-server/lease": [
+    {
+      ".id": "*10",
+      "server": "dhcp-servers",
+      "address": "192.0.2.10",
+      "mac-address": "02:00:00:00:00:10",
+      "comment": "managed: srv-alpha",
+      "disabled": false,
+      "dynamic": false,
+      "status": "bound"
+    },
+    {
+      ".id": "*11",
+      "server": "dhcp-servers",
+      "address": "192.0.2.48",
+      "mac-address": "02:00:00:00:00:48",
+      "comment": "managed: agent-box",
+      "disabled": false,
+      "dynamic": false,
+      "status": "bound"
+    },
+    {
+      ".id": "*12",
+      "server": "dhcp-servers",
+      "address": "192.0.2.118",
+      "mac-address": "02:00:00:00:00:01",
+      "comment": "managed: roaming-laptop-50",
+      "disabled": false,
+      "dynamic": false,
+      "status": "waiting"
+    },
+    {
+      ".id": "*13",
+      "server": "dhcp-servers",
+      "address": "192.0.2.123",
+      "mac-address": "02:00:00:00:01:23",
+      "comment": "managed: 00123",
+      "disabled": false,
+      "dynamic": false,
+      "status": "bound",
+      "host-name": "00123"
+    },
+    {
+      ".id": "*14",
+      "server": "dhcp-clients",
+      "address": "198.51.100.118",
+      "mac-address": "02:00:00:00:00:01",
+      "comment": "managed: roaming-laptop-60",
+      "disabled": false,
+      "dynamic": false,
+      "status": "bound"
+    },
+    {
+      ".id": "*15",
+      "server": "dhcp-clients",
+      "address": "198.51.100.155",
+      "mac-address": "02:00:00:00:01:55",
+      "comment": "managed: kid-desktop",
+      "disabled": false,
+      "dynamic": false,
+      "status": "bound"
+    },
+    {
+      ".id": "*16",
+      "server": "dhcp-hotspot",
+      "address": "203.0.113.118",
+      "mac-address": "02:00:00:00:00:01",
+      "comment": "managed: roaming-laptop-70",
+      "disabled": false,
+      "dynamic": false,
+      "status": "waiting"
+    },
+    {
+      ".id": "*99",
+      "server": "dhcp-clients",
+      "address": "198.51.100.205",
+      "mac-address": "02:00:00:00:09:99",
+      "comment": "",
+      "disabled": false,
+      "dynamic": true,
+      "status": "bound"
+    }
+  ],
+  "/ip/firewall/address-list": [
+    {
+      ".id": "*1",
+      "list": "mgmt-admins",
+      "address": "192.0.2.10",
+      "comment": "managed: srv-alpha",
+      "disabled": false,
+      "dynamic": false,
+      "timeout": ""
+    },
+    {
+      ".id": "*2",
+      "list": "mgmt-admins",
+      "address": "192.0.2.48",
+      "comment": "managed: agent-box",
+      "disabled": false,
+      "dynamic": false,
+      "timeout": ""
+    },
+    {
+      ".id": "*3",
+      "list": "mgmt-admins",
+      "address": "192.0.2.118",
+      "comment": "managed: roaming-laptop-50",
+      "disabled": false,
+      "dynamic": false,
+      "timeout": ""
+    }
+  ],
+  "/ip/firewall/filter": [
+    {
+      ".id": "*1",
+      "chain": "input",
+      "action": "accept",
+      "comment": "managed: mgmt from admins",
+      "src-address-list": "mgmt-admins",
+      "disabled": false,
+      "dynamic": false
+    },
+    {
+      ".id": "*2",
+      "chain": "input",
+      "action": "log",
+      "comment": "managed: fw-log-mgmt",
+      "protocol": "tcp",
+      "in-interface-list": "LAN",
+      "dst-port": "22,80,8291",
+      "limit": "10,20:packet",
+      "log-prefix": "fw-drop-mgmt",
+      "disabled": false,
+      "dynamic": false
+    },
+    {
+      ".id": "*D1",
+      "chain": "input",
+      "action": "passthrough",
+      "comment": "dynamic hotspot jump",
+      "disabled": false,
+      "dynamic": true
+    },
+    {
+      ".id": "*3",
+      "chain": "input",
+      "action": "drop",
+      "comment": "managed: mgmt-drop",
+      "disabled": false,
+      "dynamic": false
+    },
+    {
+      ".id": "*4",
+      "chain": "forward",
+      "action": "accept",
+      "comment": "managed: cross-zone clients to nas",
+      "disabled": false,
+      "dynamic": false
+    },
+    {
+      ".id": "*5",
+      "chain": "forward",
+      "action": "log",
+      "comment": "managed: fw-log-fwd",
+      "in-interface-list": "LAN",
+      "out-interface-list": "LAN",
+      "limit": "10,20:packet",
+      "log-prefix": "fw-drop-fwd",
+      "disabled": false,
+      "dynamic": false
+    },
+    {
+      ".id": "*D2",
+      "chain": "forward",
+      "action": "fasttrack-connection",
+      "comment": "special dummy rule",
+      "disabled": false,
+      "dynamic": true
+    },
+    {
+      ".id": "*6",
+      "chain": "forward",
+      "action": "drop",
+      "comment": "drop all else (blocks LAN-to-LAN)",
+      "disabled": false,
+      "dynamic": false
+    }
+  ],
+  "/system/logging/action": [
+    {
+      ".id": "*1",
+      "name": "memory",
+      "target": "memory",
+      "default": true
+    },
+    {
+      ".id": "*2",
+      "name": "labsyslog",
+      "target": "remote",
+      "remote": "192.0.2.10",
+      "remote-port": 5514,
+      "remote-protocol": "udp",
+      "src-address": "192.0.2.1",
+      "remote-log-format": "syslog",
+      "syslog-facility": "local0",
+      "add-topics-string": true,
+      "default": false
+    }
+  ],
+  "/system/logging": [
+    {
+      ".id": "*1",
+      "action": "memory",
+      "topics": ["info"],
+      "comment": "",
+      "disabled": false,
+      "default": true
+    },
+    {
+      ".id": "*2",
+      "action": "labsyslog",
+      "topics": ["account", "!debug"],
+      "comment": "managed: syslog-account",
+      "disabled": false,
+      "default": false
+    },
+    {
+      ".id": "*3",
+      "action": "labsyslog",
+      "topics": ["firewall"],
+      "comment": "managed: syslog-firewall",
+      "disabled": false,
+      "default": false
+    }
+  ],
+  "/system/scheduler": [
+    {
+      ".id": "*1",
+      "name": "syslog-heartbeat",
+      "comment": "managed: syslog-heartbeat",
+      "interval": "00:15:00",
+      "on-event": ":log info \"syslog heartbeat\"",
+      "disabled": false,
+      "run-count": 42
+    }
+  ],
+  "/ip/kid-control": [
+    {
+      ".id": "*1",
+      "name": "kids",
+      "mon": ["7h-20h"],
+      "tue": ["7h-20h"],
+      "wed": ["7h-20h"],
+      "thu": ["7h-20h"],
+      "fri": ["7h-22h"],
+      "sat": ["8h-22h"],
+      "sun": ["8h-20h"],
+      "disabled": false,
+      "paused": true,
+      "pause-left": "00:45:00"
+    }
+  ],
+  "/ip/kid-control/device": [
+    {
+      ".id": "*1",
+      "name": "kid-desktop",
+      "user": "kids",
+      "mac-address": "02:00:00:00:01:55",
+      "disabled": false,
+      "dynamic": false
+    },
+    {
+      ".id": "*2",
+      "name": "kid-phone-1",
+      "user": "kids",
+      "mac-address": "02:00:00:00:02:01",
+      "disabled": false,
+      "dynamic": false
+    },
+    {
+      ".id": "*3",
+      "name": "kid-phone-2",
+      "user": "kids",
+      "mac-address": "02:00:00:00:02:02",
+      "disabled": false,
+      "dynamic": false
+    },
+    {
+      ".id": "*D1",
+      "name": "",
+      "user": "",
+      "mac-address": "02:00:00:00:09:99",
+      "disabled": false,
+      "dynamic": true
+    }
+  ],
+  "/user": [
+    {
+      ".id": "*1",
+      "name": "admin",
+      "group": "full",
+      "address": [],
+      "disabled": false,
+      "expired": false
+    },
+    {
+      ".id": "*2",
+      "name": "break-op",
+      "group": "kid-control",
+      "address": ["192.0.2.48/32"],
+      "disabled": false,
+      "expired": false
+    }
+  ],
+  "/user/group": [
+    {
+      ".id": "*1",
+      "name": "full",
+      "policy": ["local", "ssh", "read", "write", "policy"]
+    },
+    {
+      ".id": "*2",
+      "name": "kid-control",
+      "policy": ["ssh", "read", "test", "!write", "!policy", "!sensitive", "!password", "!api", "!rest-api"]
+    }
+  ]
+}

@@ -1,0 +1,141 @@
+schema_version: 1
+name: sanitized-lab
+ownership:
+  comment_prefix: "managed:"
+
+clock:
+  timezone: "Etc/UTC"
+  autodetect: false
+
+dns:
+  servers:
+    - "1.1.1.1"
+    - "9.9.9.9"
+  static_records:
+    - name: "nas.example.test"
+      address: "192.0.2.10"
+      comment: "nas web UI name"
+    - name: "portal.example.test"
+      address: "203.0.113.1"
+      comment: "hotspot portal name"
+
+dhcp:
+  segments:
+    - name: "SERVERS"
+      interface: "ether2"
+      subnet: "192.0.2.0/24"
+      reservations:
+        - name: "srv-alpha"
+          ip: "192.0.2.10"
+          mac: "02:00:00:00:00:10"
+        - name: "agent-box"
+          ip: "192.0.2.48"
+          mac: "02:00:00:00:00:48"
+        - name: "roaming-laptop-50"
+          ip: "192.0.2.118"
+          mac: "02:00:00:00:00:01"
+        - name: "00123"
+          ip: "192.0.2.123"
+          mac: "02:00:00:00:01:23"
+    - name: "CLIENTS"
+      interface: "ether3"
+      subnet: "198.51.100.0/24"
+      reservations:
+        - name: "roaming-laptop-60"
+          ip: "198.51.100.118"
+          mac: "02:00:00:00:00:01"
+        - name: "kid-desktop"
+          ip: "198.51.100.155"
+          mac: "02:00:00:00:01:55"
+    - name: "HOTSPOT"
+      interface: "ether4"
+      subnet: "203.0.113.0/24"
+      reservations:
+        - name: "roaming-laptop-70"
+          ip: "203.0.113.118"
+          mac: "02:00:00:00:00:01"
+
+address_lists:
+  - list: "mgmt-admins"
+    entries:
+      - address: "192.0.2.10/32"
+        comment: "srv-alpha"
+      - address: "192.0.2.48/32"
+        comment: "agent-box"
+      - address: "192.0.2.118/32"
+        comment: "roaming-laptop-50"
+
+syslog:
+  action:
+    name: "labsyslog"
+    remote: "192.0.2.10"
+    remote_port: 5514
+    protocol: "udp"
+    source_address: "192.0.2.1"
+    log_format: "syslog"
+    facility: "local0"
+    add_topics_string: true
+  rule_comment_prefix: "syslog-"
+  rules:
+    - comment: "managed: syslog-account"
+      topics: "account,!debug"
+    - comment: "managed: syslog-firewall"
+      topics: "firewall"
+  heartbeat:
+    scheduler: "syslog-heartbeat"
+    comment: "managed: syslog-heartbeat"
+    interval: "15m"
+    message: "syslog heartbeat"
+
+firewall_log_rules:
+  comment_prefix: "fw-log-"
+  rules:
+    - comment: "managed: fw-log-fwd"
+      prefix: "fw-drop-fwd"
+      chain: "forward"
+      in_interface_list: "LAN"
+      out_interface_list: "LAN"
+      limit: "10,20:packet"
+      before_comment: "drop all else (blocks LAN-to-LAN)"
+      description: "Cross-zone drop logging"
+    - comment: "managed: fw-log-mgmt"
+      prefix: "fw-drop-mgmt"
+      chain: "input"
+      protocol: "tcp"
+      in_interface_list: "LAN"
+      dst_port: "22,80,8291"
+      limit: "10,20:packet"
+      before_comment: "managed: mgmt-drop"
+      description: "Management drop logging"
+
+kid_control:
+  profile: "kids"
+  allowed_hours:
+    mon: "7h-20h"
+    tue: "7h-20h"
+    wed: "7h-20h"
+    thu: "7h-20h"
+    fri: "7h-22h"
+    sat: "8h-22h"
+    sun: "8h-20h"
+  devices:
+    - name: "kid-desktop"
+      macs:
+        - "02:00:00:00:01:55"
+    - name: "kid-phone"
+      macs:
+        - "02:00:00:00:02:01"
+        - "02:00:00:00:02:02"
+  operator_audit:
+    user: "break-op"
+    group: "kid-control"
+    allowed_addresses:
+      - "192.0.2.48/32"
+    allowed_policies:
+      - "read"
+      - "ssh"
+      - "test"
+
+declared_uncovered:
+  - section: "segments[HOTSPOT].hotspot"
+    reason: "Captive portal server/profile is not yet reconciled in v0.1"
