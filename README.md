@@ -28,7 +28,7 @@ Download the archive for your OS/architecture from the [Releases](https://github
 ### Via `go install`
 
 ```bash
-go install github.com/profemzy/routerctl/cmd/routerctl@v0.1.1
+go install github.com/profemzy/routerctl/cmd/routerctl@v0.1.2
 ```
 
 ### From Source
@@ -50,10 +50,12 @@ make build
 routerctl validate -f routerctl.yaml
 ```
 
-3. Inspect live router state against your intent (strictly read-only):
+3. Inspect live router state against your intent (strictly read-only; `-f` is optional for live inventory):
 
 ```bash
 routerctl inspect -f routerctl.yaml --host 192.0.2.1 --user admin
+# Or live inventory only without an intent file:
+routerctl inspect --host 192.0.2.1
 ```
 
 4. Generate a deterministic plan (optionally saving structured JSON):
@@ -62,28 +64,31 @@ routerctl inspect -f routerctl.yaml --host 192.0.2.1 --user admin
 routerctl plan -f routerctl.yaml --host 192.0.2.1 --detailed-exitcode --out plan.json
 ```
 
-5. Run drift detection in CI or scheduled jobs:
+5. Run drift detection in CI or scheduled jobs (including piping generated intent via stdin):
 
 ```bash
 routerctl drift -f routerctl.yaml --host 192.0.2.1
+# Pipe YAML or JSON intent directly from stdin without temporary files:
+python scripts/routerctl_intent.py | routerctl drift -f -
 ```
 
 ## Commands & Flags
 
 | Command | Description |
 | --- | --- |
-| `routerctl validate` | Offline schema and semantic validation of a YAML or JSON intent file. |
-| `routerctl inspect` | Captures one read-only snapshot from RouterOS and prints slice inventory, derived DHCP server mappings, planned actions, audit errors, warnings, advisory untracked managed rules, and uncovered intent. |
+| `routerctl validate` | Offline schema and semantic validation of a YAML or JSON intent file (or `-` for stdin). |
+| `routerctl inspect` | Captures one read-only snapshot from RouterOS and prints live router inventory, ownership counts, and derived DHCP server mappings (works with or without `-f`). |
 | `routerctl plan` | Computes a deterministic diff and SHA-256 `PlanFingerprint` across all configured slices; supports `--detailed-exitcode` and `--out <file>`. |
-| `routerctl drift` | Runs drift detection and exits `2` if any planned action or uncovered intent exists (unless `--ignore-uncovered` is passed). |
-| `routerctl version` | Prints the binary version, Go runtime version, and plan format version. |
+| `routerctl drift` | Runs concise drift detection and exits `2` if any planned action or uncovered intent exists (unless `--ignore-uncovered` is passed). |
+| `routerctl version` | Prints the binary version (including Go module build info fallback), Go runtime version, and plan format version. |
+| `routerctl help [subcommand]` | Prints usage and exits `0` (same as `--help` / `-h` on root or any subcommand). |
 
 ### Common Flags
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `-f`, `--intent`, `--file` | `routerctl.yaml` | Path to desired-state YAML or JSON intent file. |
-| `-c`, `--config` | _(none)_ | Path to optional JSON connection config (see [examples/connection.json](examples/connection.json)). |
+| `-f`, `--intent`, `--file` | `routerctl.yaml` | Path to desired-state YAML or JSON intent file, or `-` to read from `stdin` (optional on `inspect`). |
+| `-c`, `--config` | _(auto-discovered)_ | Path to optional JSON connection config (auto-discovers `./.routerctl.json`, then `~/.config/routerctl/config.json`). |
 | `--host` | _(required for remote)_ | RouterOS SSH host or IP. |
 | `--port` | `22` | RouterOS SSH port. |
 | `--user` | `admin` | RouterOS SSH username. |
@@ -91,11 +96,46 @@ routerctl drift -f routerctl.yaml --host 192.0.2.1
 | `--known-hosts` | `~/.ssh/known_hosts` | Strict SSH `known_hosts` file. |
 | `--timeout` | `15s` | Per-menu SSH command timeout. |
 | `-o`, `--format` | `table` | Output format: `table` or `json`. |
-| `--only` | _(all slices)_ | Comma-separated or repeated slice names to include. |
+| `-v`, `--verbose` | `false` | (`inspect` / `plan` / `drift`) Show expanded `table` details: `DIGEST` column, full DHCP mappings on clean `drift`, and expanded advisory/uncovered lists. |
+| `--no-color` | `false` | (`inspect` / `plan` / `drift`) Disable ANSI status highlighting in `table` output (also disabled automatically for non-TTY stdout or when `NO_COLOR` is set). |
+| `--only` | _(all slices)_ | Comma-separated or repeated slice names to include (`clock`, `dns`, `dhcp`, `address-lists`, `syslog`, `fw-log`, `kid-control`, `coverage`). |
 | `--exclude` | _(none)_ | Comma-separated or repeated slice names to exclude. |
 | `--detailed-exitcode` | `false` | (`plan` only) Return exit `2` when planned actions or uncovered intent exist. |
 | `--out` | _(none)_ | (`plan` only) Write the structured JSON report to a local file (mode `0600`). |
 | `--ignore-uncovered` | `false` | (`plan` / `drift`) Suppress uncovered intent from triggering exit `2`; never suppresses exit `3` audit errors or real drift. |
+
+### Configuration Precedence, Environment Variables & JSON Schema
+
+Settings resolve with strict precedence: **CLI flags > environment variables > config file > built-in defaults**.
+
+When `-c`/`--config` and `ROUTERCTL_CONFIG` are unset, `routerctl` automatically checks `./.routerctl.json` and then `~/.config/routerctl/config.json` (skipping silently if neither exists).
+
+| Environment Variable | Equivalent Flag / Config Key |
+| --- | --- |
+| `ROUTERCTL_CONFIG` | `-c`, `--config` |
+| `ROUTERCTL_INTENT` | `-f`, `--intent` / `intent` (supports `-` for stdin) |
+| `ROUTERCTL_HOST` | `--host` / `host` |
+| `ROUTERCTL_USER` | `--user` / `user` |
+| `ROUTERCTL_PORT` | `--port` / `port` |
+| `ROUTERCTL_KEY_FILE` | `--key-file` / `key_file` |
+| `ROUTERCTL_KNOWN_HOSTS` | `--known-hosts` / `known_hosts` |
+| `ROUTERCTL_TIMEOUT` | `--timeout` / `command_timeout` |
+| `NO_COLOR` | `--no-color` (disables ANSI colors when non-empty) |
+
+Supported JSON config keys (see [examples/connection.json](examples/connection.json); unknown keys are rejected):
+
+```json
+{
+  "host": "192.0.2.1",
+  "port": 22,
+  "user": "admin",
+  "key_file": "~/.ssh/id_ed25519",
+  "known_hosts": "~/.ssh/known_hosts",
+  "intent": "./routerctl.yaml",
+  "dial_timeout": "10s",
+  "command_timeout": "15s"
+}
+```
 
 ## Exit Codes
 

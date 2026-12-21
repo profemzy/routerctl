@@ -119,3 +119,45 @@ func TestParsePoolRangesAllRouterOSFormats(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadReaderYAMLAndJSONAndEmptyProblemsSlice(t *testing.T) {
+	yamlDoc, err := LoadReader(strings.NewReader("schema_version: 1\nclock:\n  timezone: Etc/UTC\n"))
+	if err != nil {
+		t.Fatalf("LoadReader YAML: %v", err)
+	}
+	probs := yamlDoc.Validate()
+	if probs == nil || len(probs) != 0 {
+		t.Fatalf("expected non-nil empty problems slice, got %#v", probs)
+	}
+
+	jsonDoc, err := LoadReader(strings.NewReader(`{"schema_version":1,"clock":{"timezone":"Etc/UTC"}}`))
+	if err != nil {
+		t.Fatalf("LoadReader JSON: %v", err)
+	}
+	if probs := jsonDoc.Validate(); probs == nil || len(probs) != 0 {
+		t.Fatalf("expected non-nil empty problems slice for JSON, got %#v", probs)
+	}
+
+	if _, err := LoadReader(strings.NewReader("   \n")); err == nil {
+		t.Fatal("expected error for empty stdin")
+	}
+	if _, err := LoadReader(strings.NewReader("schema_version: 1\nbogus_key: 1\n")); err == nil {
+		t.Fatal("expected error for unknown field in YAML stdin")
+	}
+	if _, err := LoadReader(strings.NewReader(`{"schema_version":1,"bogus_key":1}`)); err == nil {
+		t.Fatal("expected error for unknown field in JSON stdin")
+	}
+	if _, err := LoadReader(nil); err == nil {
+		t.Fatal("expected error for nil reader")
+	}
+
+	// UTF-8 BOM (common in Windows PowerShell pipes) parses cleanly for both JSON and YAML.
+	bomJSON := "\xEF\xBB\xBF" + `{"schema_version":1,"clock":{"timezone":"Etc/UTC"}}`
+	if _, err := LoadReader(strings.NewReader(bomJSON)); err != nil {
+		t.Fatalf("LoadReader UTF-8 BOM JSON failed: %v", err)
+	}
+	bomYAML := "\xEF\xBB\xBF" + "schema_version: 1\nclock:\n  timezone: Etc/UTC\n"
+	if _, err := LoadReader(strings.NewReader(bomYAML)); err != nil {
+		t.Fatalf("LoadReader UTF-8 BOM YAML failed: %v", err)
+	}
+}

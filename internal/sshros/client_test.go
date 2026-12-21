@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/profemzy/routerctl/internal/config"
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
 )
 
 func TestValidateMenuAllowlist(t *testing.T) {
@@ -254,5 +256,97 @@ func TestClientReadJSONEndToEndCapAndStderr(t *testing.T) {
 	}
 	if elapsed > 2*time.Second {
 		t.Fatalf("overflow detection took too long (%v); likely blocked on SSH channel window", elapsed)
+	}
+}
+
+func TestDialTransportErrorHints(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("SSH_AUTH_SOCK", "")
+
+	// Missing known_hosts suggests --known-hosts and seeding with ssh admin@<host>.
+	_, err := Dial(context.Background(), config.ConnectionConfig{
+		Host:           "192.0.2.1",
+		Port:           22,
+		User:           "admin",
+		KeyFile:        filepath.Join(tmp, "missing_key"),
+		KnownHosts:     filepath.Join(tmp, "missing_known_hosts"),
+		DialTimeout:    time.Second,
+		CommandTimeout: time.Second,
+	})
+	if err == nil {
+		t.Fatal("expected missing known_hosts error")
+	}
+	for _, want := range []string{"--known-hosts", "ssh admin@192.0.2.1"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("known_hosts error %q missing hint %q", err.Error(), want)
+		}
+	}
+
+	// Existing empty known_hosts + missing key suggests --key-file / ssh-agent.
+	khPath := filepath.Join(tmp, "known_hosts")
+	if err := os.WriteFile(khPath, []byte(""), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = Dial(context.Background(), config.ConnectionConfig{
+		Host:           "192.0.2.1",
+		Port:           2222,
+		User:           "ops",
+		KeyFile:        filepath.Join(tmp, "missing_key"),
+		KnownHosts:     khPath,
+		DialTimeout:    time.Second,
+		CommandTimeout: time.Second,
+	})
+	if err == nil {
+		t.Fatal("expected missing SSH key error")
+	}
+	for _, want := range []string{"--key-file", "ssh-agent"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("missing key error %q missing hint %q", err.Error(), want)
+		}
+	}
+
+	// Unparseable / passphrase-protected key suggests --key-file / ssh-agent.
+	badKey := filepath.Join(tmp, "bad_key")
+	if err := os.WriteFile(badKey, []byte("not-a-valid-private-key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = Dial(context.Background(), config.ConnectionConfig{
+		Host:           "192.0.2.1",
+		Port:           22,
+		User:           "admin",
+		KeyFile:        badKey,
+		KnownHosts:     khPath,
+		DialTimeout:    time.Second,
+		CommandTimeout: time.Second,
+	})
+	if err == nil || !strings.Contains(err.Error(), "ssh-agent") {
+		t.Fatalf("expected parse key hint with ssh-agent, got %v", err)
+	}
+
+	// annotateHandshakeError covers unknown host key, mismatched host key, and auth failure.
+	cfg := config.ConnectionConfig{
+		Host:       "192.0.2.1",
+		Port:       2222,
+		User:       "ops",
+		KeyFile:    "/keys/id_ed25519",
+		KnownHosts: "/keys/known_hosts",
+	}
+	unknownErr := annotateHandshakeError("192.0.2.1:2222", cfg, &knownhosts.KeyError{})
+	for _, want := range []string{"host key not found", "ssh -p 2222 ops@192.0.2.1", "--known-hosts"} {
+		if !strings.Contains(unknownErr.Error(), want) {
+			t.Fatalf("unknown host key error %q missing %q", unknownErr.Error(), want)
+		}
+	}
+
+	mismatchErr := annotateHandshakeError("192.0.2.1:2222", cfg, &knownhosts.KeyError{Want: []knownhosts.KnownKey{{Filename: cfg.KnownHosts}}})
+	if !strings.Contains(mismatchErr.Error(), "does not match") {
+		t.Fatalf("mismatch host key error missing hint: %q", mismatchErr.Error())
+	}
+
+	authErr := annotateHandshakeError("192.0.2.1:2222", cfg, errors.New("ssh: unable to authenticate, attempted methods [none publickey]"))
+	for _, want := range []string{`--user "ops"`, `--key-file "/keys/id_ed25519"`} {
+		if !strings.Contains(authErr.Error(), want) {
+			t.Fatalf("auth error %q missing %q", authErr.Error(), want)
+		}
 	}
 }

@@ -2,7 +2,6 @@ package slices
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/profemzy/routerctl/internal/intent"
@@ -92,11 +91,20 @@ func EnsureCoverage(selected []Analyzer) []Analyzer {
 	return append(selected, CoverageAnalyzer{})
 }
 
+// ValidNames returns all valid slice names in fixed execution order.
+func ValidNames() []string {
+	all := FixedOrder()
+	names := make([]string, len(all))
+	for i, a := range all {
+		names[i] = a.Name()
+	}
+	return names
+}
+
 func validNames(all []Analyzer) string {
 	names := make([]string, len(all))
 	for i, a := range all {
 		names[i] = a.Name()
 	}
-	slices.Sort(names)
 	return strings.Join(names, ", ")
 }

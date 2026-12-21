@@ -63,7 +63,8 @@ func Dial(ctx context.Context, cfg config.ConnectionConfig, opts ...Option) (*Cl
 	}
 	hostKeyCB, err := knownhosts.New(cfg.KnownHosts)
 	if err != nil {
-		return nil, fmt.Errorf("load known_hosts %s: %w", cfg.KnownHosts, err)
+		return nil, fmt.Errorf("load known_hosts %s: %w (hint: pass --known-hosts / %s, or seed the host key with: %s)",
+			cfg.KnownHosts, err, config.EnvKnownHosts, sshSeedCommand(cfg))
 	}
 	authMethods, agentConn, err := buildKeyAuth(cfg.KeyFile)
 	if err != nil {
@@ -73,7 +74,8 @@ func Dial(ctx context.Context, cfg config.ConnectionConfig, opts ...Option) (*Cl
 		if agentConn != nil {
 			_ = agentConn.Close()
 		}
-		return nil, fmt.Errorf("no SSH key auth methods available (checked SSH_AUTH_SOCK and %s)", cfg.KeyFile)
+		return nil, fmt.Errorf("no SSH key auth methods available (checked SSH_AUTH_SOCK and %s; hint: pass --key-file / %s or load your key into ssh-agent)",
+			cfg.KeyFile, config.EnvKeyFile)
 	}
 
 	sshCfg := &ssh.ClientConfig{
@@ -90,7 +92,8 @@ func Dial(ctx context.Context, cfg config.ConnectionConfig, opts ...Option) (*Cl
 		if agentConn != nil {
 			_ = agentConn.Close()
 		}
-		return nil, fmt.Errorf("dial %s: %w", addr, err)
+		return nil, fmt.Errorf("dial %s: %w (hint: verify --host %s --port %d and that SSH is reachable on the router)",
+			addr, err, cfg.Host, cfg.Port)
 	}
 
 	type handshakeRes struct {
@@ -120,7 +123,7 @@ func Dial(ctx context.Context, cfg config.ConnectionConfig, opts ...Option) (*Cl
 		if agentConn != nil {
 			_ = agentConn.Close()
 		}
-		return nil, fmt.Errorf("ssh handshake %s: %w", addr, hs.err)
+		return nil, annotateHandshakeError(addr, cfg, hs.err)
 	}
 
 	client := &Client{
@@ -172,13 +175,15 @@ func buildKeyAuth(keyFile string) ([]ssh.AuthMethod, net.Conn, error) {
 				if agentConn != nil {
 					_ = agentConn.Close()
 				}
-				return nil, nil, fmt.Errorf("parse SSH key %s (passphrase-protected keys require ssh-agent): %w", keyFile, parseErr)
+				return nil, nil, fmt.Errorf("parse SSH key %s: %w (hint: pass --key-file / %s or add a passphrase-protected key to ssh-agent)",
+					keyFile, parseErr, config.EnvKeyFile)
 			}
 		} else if !errors.Is(err, os.ErrNotExist) && len(signers) == 0 {
 			if agentConn != nil {
 				_ = agentConn.Close()
 			}
-			return nil, nil, fmt.Errorf("read SSH key %s: %w", keyFile, err)
+			return nil, nil, fmt.Errorf("read SSH key %s: %w (hint: check file permissions or pass --key-file / %s)",
+				keyFile, err, config.EnvKeyFile)
 		}
 	}
 
@@ -186,6 +191,34 @@ func buildKeyAuth(keyFile string) ([]ssh.AuthMethod, net.Conn, error) {
 		return nil, agentConn, nil
 	}
 	return []ssh.AuthMethod{ssh.PublicKeys(signers...)}, agentConn, nil
+}
+
+func sshSeedCommand(cfg config.ConnectionConfig) string {
+	user := cfg.User
+	if user == "" {
+		user = config.DefaultUser
+	}
+	if cfg.Port != 0 && cfg.Port != config.DefaultPort {
+		return fmt.Sprintf("ssh -p %d %s@%s", cfg.Port, user, cfg.Host)
+	}
+	return fmt.Sprintf("ssh %s@%s", user, cfg.Host)
+}
+
+func annotateHandshakeError(addr string, cfg config.ConnectionConfig, err error) error {
+	var keyErr *knownhosts.KeyError
+	if errors.As(err, &keyErr) {
+		if len(keyErr.Want) == 0 {
+			return fmt.Errorf("ssh handshake %s: %w (hint: host key not found in %s; verify and seed it with: %s, or pass --known-hosts)",
+				addr, err, cfg.KnownHosts, sshSeedCommand(cfg))
+		}
+		return fmt.Errorf("ssh handshake %s: %w (hint: host key in %s does not match %s; verify the router identity before updating known_hosts)",
+			addr, err, cfg.KnownHosts, cfg.Host)
+	}
+	if strings.Contains(err.Error(), "unable to authenticate") {
+		return fmt.Errorf("ssh handshake %s: %w (hint: verify --user %q and --key-file %q / ssh-agent keys are authorized on the router)",
+			addr, err, cfg.User, cfg.KeyFile)
+	}
+	return fmt.Errorf("ssh handshake %s: %w", addr, err)
 }
 
 func (c *Client) Close() error {

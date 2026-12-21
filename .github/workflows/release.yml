@@ -29,25 +29,34 @@ jobs:
           SOURCE_DATE_EPOCH: "0"
         run: |
           mkdir -p dist
-          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
             os="${target%/*}"
             arch="${target#*/}"
             stage="dist/routerctl_${TAG}_${os}_${arch}"
+            bin="routerctl"
+            if [ "$os" = "windows" ]; then
+              bin="routerctl.exe"
+            fi
             mkdir -p "$stage"
             CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" \
               go build -trimpath -buildvcs=false -ldflags "-s -w -X main.version=${TAG}" \
-              -o "${stage}/routerctl" ./cmd/routerctl
+              -o "${stage}/${bin}" ./cmd/routerctl
             cp README.md LICENSE "$stage/"
-            tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
-              -C "$stage" -cf - routerctl README.md LICENSE \
-              | gzip -n > "dist/routerctl_${TAG}_${os}_${arch}.tar.gz"
+            if [ "$os" = "windows" ]; then
+              touch -d '1980-01-01T00:00:00Z' "${stage}/LICENSE" "${stage}/README.md" "${stage}/${bin}"
+              (cd "$stage" && zip -X -q "../routerctl_${TAG}_${os}_${arch}.zip" LICENSE README.md "${bin}")
+            else
+              tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
+                -C "$stage" -cf - "${bin}" README.md LICENSE \
+                | gzip -n > "dist/routerctl_${TAG}_${os}_${arch}.tar.gz"
+            fi
             rm -rf "$stage"
           done
-          (cd dist && sha256sum *.tar.gz > SHA256SUMS)
+          (cd dist && sha256sum *.tar.gz *.zip > SHA256SUMS)
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" dist/*.tar.gz dist/SHA256SUMS \
+          gh release create "${GITHUB_REF_NAME}" dist/*.tar.gz dist/*.zip dist/SHA256SUMS \
             --title "routerctl ${GITHUB_REF_NAME}" \
             --generate-notes

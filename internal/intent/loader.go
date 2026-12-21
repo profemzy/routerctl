@@ -40,16 +40,39 @@ func Load(path string) (*Intent, error) {
 	case ".json":
 		return ParseJSON(raw)
 	default:
-		trimmed := bytes.TrimSpace(raw)
-		if len(trimmed) > 0 && trimmed[0] == '{' {
-			return ParseJSON(raw)
-		}
-		return ParseYAML(raw)
+		return ParseAuto(raw)
 	}
+}
+
+// LoadReader reads and strictly decodes YAML or JSON intent bytes from r (such as stdin).
+func LoadReader(r io.Reader) (*Intent, error) {
+	if r == nil {
+		return nil, fmt.Errorf("read intent from stdin: nil reader")
+	}
+	raw, err := io.ReadAll(r)
+	if err != nil {
+		return nil, fmt.Errorf("read intent from stdin: %w", err)
+	}
+	raw = stripUTF8BOM(raw)
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return nil, fmt.Errorf("read intent from stdin: empty input")
+	}
+	return ParseAuto(raw)
+}
+
+// ParseAuto detects JSON vs YAML from leading non-whitespace bytes and strictly decodes the intent.
+func ParseAuto(raw []byte) (*Intent, error) {
+	raw = stripUTF8BOM(raw)
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) > 0 && trimmed[0] == '{' {
+		return ParseJSON(raw)
+	}
+	return ParseYAML(raw)
 }
 
 // ParseJSON strictly decodes JSON bytes into an Intent.
 func ParseJSON(raw []byte) (*Intent, error) {
+	raw = stripUTF8BOM(raw)
 	var doc Intent
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -64,6 +87,7 @@ func ParseJSON(raw []byte) (*Intent, error) {
 
 // ParseYAML strictly decodes YAML bytes into an Intent.
 func ParseYAML(raw []byte) (*Intent, error) {
+	raw = stripUTF8BOM(raw)
 	var doc Intent
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
 	dec.KnownFields(true)
@@ -77,9 +101,13 @@ func ParseYAML(raw []byte) (*Intent, error) {
 	return &doc, nil
 }
 
+func stripUTF8BOM(raw []byte) []byte {
+	return bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF})
+}
+
 // Validate checks all schema and semantic invariants for every configured slice.
 func (i *Intent) Validate() []string {
-	var problems []string
+	problems := []string{}
 	add := func(msg string) { problems = append(problems, msg) }
 
 	if i.SchemaVersion != 1 {
